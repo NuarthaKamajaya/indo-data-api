@@ -276,8 +276,42 @@ export async function fetchCuaca(validated, fetchImpl = fetch) {
     if (p) return { ...p, source: 'BMKG DigitalForecast', timezone: WIB, fetchedAt: toWib(new Date()) };
   } catch { /* fall over to secondary */ }
   // Secondary: wttr.in
-  const j = await jsonFetch(fetchImpl, `https://wttr.in/${encodeURIComponent(validated.city)}?format=j1`);
-  const p = parseWttr(j, validated.city);
+  try {
+    const j = await jsonFetch(fetchImpl, `https://wttr.in/${encodeURIComponent(validated.city)}?format=j1`);
+    const p = parseWttr(j, validated.city);
+    if (p) return { ...p, source: 'wttr.in (fallback; BMKG DigitalForecast unavailable)', timezone: WIB, fetchedAt: toWib(new Date()) };
+  } catch { /* fall over to tertiary */ }
+  // Tertiary: Open-Meteo (keyless geocoding + forecast, no card)
+  const p = await fetchOpenMeteo(validated.city, fetchImpl);
   if (!p) throw new Error('all cuaca sources failed');
-  return { ...p, source: 'wttr.in (fallback; BMKG DigitalForecast unavailable)', timezone: WIB, fetchedAt: toWib(new Date()) };
+  return p;
+}
+
+const WMO_CODES = {
+  0: 'Cerah', 1: 'Cerah Berawan', 2: 'Berawan Sebagian', 3: 'Berawan', 45: 'Kabut', 48: 'Kabut Beku',
+  51: 'Gerimis Ringan', 53: 'Gerimis', 55: 'Gerimis Lebat', 61: 'Hujan Ringan', 63: 'Hujan Sedang',
+  65: 'Hujan Lebat', 66: 'Hujan Beku Ringan', 67: 'Hujan Beku Lebat', 71: 'Salju Ringan', 80: 'Hujan Lokal',
+  81: 'Hujan Deras Lokal', 82: 'Hujan Deras Lokal Ekstrem', 95: 'Hujan Petir', 96: 'Hujan Petir + Es',
+  99: 'Hujan Petir + Es Lebat',
+};
+const wmoDesc = (code) => WMO_CODES[Number(code)] ?? `Kode WMO ${code}`;
+
+async function fetchOpenMeteo(city, fetchImpl) {
+  const geo = await jsonFetch(fetchImpl, `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(city)}&count=1&language=id&countryCode=ID`);
+  const loc = geo?.results?.[0];
+  if (!loc) return null;
+  const j = await jsonFetch(fetchImpl, `https://api.open-meteo.com/v1/forecast?latitude=${loc.latitude}&longitude=${loc.longitude}&current=temperature_2m,relative_humidity_2m,weather_code&timezone=Asia%2FJakarta`);
+  const cur = j?.current;
+  if (!cur) return null;
+  return {
+    city: loc.name ?? city,
+    cuaca: wmoDesc(cur.weather_code),
+    kodeCuaca: null,
+    suhu: { celcius: Number(cur.temperature_2m) },
+    kelembapan: { persen: Number(cur.relative_humidity_2m) },
+    waktuWib: typeof cur.time === 'string' ? `${cur.time}:00+07:00` : toWib(new Date()),
+    source: 'Open-Meteo (fallback; BMKG DigitalForecast & wttr.in unavailable)',
+    timezone: WIB,
+    fetchedAt: toWib(new Date()),
+  };
 }
