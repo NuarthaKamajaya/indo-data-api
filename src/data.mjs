@@ -165,10 +165,23 @@ export async function fetchSholat(validated, fetchImpl = fetch) {
 }
 
 // ------------------------------------------------------------- gempa (BMKG)
+async function jsonFetchRetry(fetchImpl, url, attempts = 3) {
+  let lastErr;
+  for (let i = 0; i < attempts; i++) {
+    try {
+      return await jsonFetch(fetchImpl, url);
+    } catch (e) {
+      lastErr = e;
+      if (i < attempts - 1) await new Promise((r) => setTimeout(r, 800 * (i + 1)));
+    }
+  }
+  throw lastErr;
+}
+
 export async function fetchGempa(fetchImpl = fetch) {
   const [auto, dirasa] = await Promise.allSettled([
-    jsonFetch(fetchImpl, 'https://data.bmkg.go.id/DataMKG/TEWS/autogempa.json'),
-    jsonFetch(fetchImpl, 'https://data.bmkg.go.id/DataMKG/TEWS/gempadirasakan.json'),
+    jsonFetchRetry(fetchImpl, 'https://data.bmkg.go.id/DataMKG/TEWS/autogempa.json'),
+    jsonFetchRetry(fetchImpl, 'https://data.bmkg.go.id/DataMKG/TEWS/gempadirasakan.json'),
   ]);
   if (auto.status !== 'fulfilled' && dirasa.status !== 'fulfilled') {
     throw new Error('all BMKG gempa sources failed');
